@@ -67,7 +67,7 @@ In Xcode, open **Settings > Accounts** and sign in with your Apple ID. Then sele
 ./phone-llm-deploy             # build, sign, install, launch
 ```
 
-The first deploy is expected to install the app and then fail to launch it, because the phone doesn't trust your certificate yet. On the phone, open **Settings > General > VPN & Device Management**, tap your Apple ID and choose **Trust**. Then run `./phone-llm-deploy` again. It ends with `=== deployed`.
+The first deploy is expected to install the app and then fail to launch it, because the phone doesn't trust your certificate yet. On the phone, open **Settings > General > VPN & Device Management**, tap your Apple ID under **Developer App**, tap **Trust**, and confirm. (This is not the same as **Trust This Computer**, and the phone needs internet for it.) Then run `./phone-llm-deploy` again. It ends with `=== deployed`.
 
 ### 5. Try it
 
@@ -93,6 +93,8 @@ Over USB, point any OpenAI client at `http://127.0.0.1:8792/v1` with any API key
 Limits: one completion at a time (others queue), text only, no tool calls. `"stream": true` is accepted, but the whole reply arrives as a single chunk.
 
 ## Using it without the cable
+
+This mode is new: the server code has been tested over a tailnet on a Mac, but not yet on an iPhone. Reports are welcome.
 
 Install the app over USB first (Setup, above). Then:
 
@@ -134,7 +136,8 @@ Logs are in `~/Library/Logs/phone-llm-*.log`.
 |---|---|
 | `No Accounts` or `No profiles for ... were found` | Xcode has lost your Apple ID. Sign in again under **Settings > Accounts**, then run `./phone-llm-deploy`. |
 | `errSecInternalComponent` while signing | The script can't reach your login Keychain, usually because it was started over SSH. Run it from Terminal in the logged-in session, or start the launchd job: `launchctl kickstart gui/$(id -u)/local.phone-llm.deploy`. |
-| `profile has not been explicitly trusted by the user` | On the phone, trust your Apple ID again under **Settings > General > VPN & Device Management**. iOS can ask again after the signature has expired, and it can't be done remotely. |
+| `profile has not been explicitly trusted by the user` | On the phone, trust your Apple ID again under **Settings > General > VPN & Device Management**. iOS can ask again after the signature has expired, and it can't be done remotely. Until then, every launch attempt shows an "Untrusted Developer" popup; `launchctl bootout gui/$(id -u)/local.phone-llm.watchdog` stops the watchdog from causing more, and `./phone-llm-services install` brings it back. |
+| "Apple Account Sign-In" popup on the phone | It can appear after you sign in to Xcode, if the phone uses the same Apple ID. If that was you, tap **OK**. |
 | `no Apple Development certificate` | Add one under **Settings > Accounts > Manage Certificates**. |
 | Installed, but `/health` did not answer | Unlock the phone and open the app. |
 | `missing or wrong access token` (401) | Copy the token from the app again, and send it as `Authorization: Bearer <token>`. |
