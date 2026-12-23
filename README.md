@@ -88,9 +88,9 @@ Over USB, point any OpenAI client at `http://127.0.0.1:8792/v1` with any API key
 - `GET /health`
 - `GET /v1/models`
 - `GET /token` returns the access token, over USB only
-- `POST /v1/chat/completions` takes `messages`, `max_tokens` (default 512) and `temperature` (default 0.7). Set `"thinking": true` to let the model reason first; the reasoning is removed from the reply. The response includes llama.cpp-style `timings`.
+- `POST /v1/chat/completions` takes `messages`, `max_tokens` (default 512) and `temperature` (default 0.7). Set `"thinking": true` to make the model reason first; the reasoning is removed from the reply, but counts toward `max_tokens`. Allow a few thousand, because the reply is empty if they run out before the answer. The response includes llama.cpp-style `timings`.
 
-Limits: one completion at a time (others queue), text only, no tool calls. `"stream": true` is accepted, but the whole reply arrives as a single chunk.
+Limits: one completion at a time (others queue, and one whose caller has gone still runs to its end), request bodies up to 1 MB, text only, no tool calls. `"stream": true` is accepted, but the whole reply arrives as a single chunk.
 
 ## Using it without the cable
 
@@ -145,13 +145,14 @@ Logs are in `~/Library/Logs/phone-llm-*.log`.
 | The app no longer opens | Its signature expired. Run `./phone-llm-deploy`. |
 | `phone-llm-deploy` fails after an Xcode update | Open Xcode once to accept the license and install the iOS platform. |
 
-**Known gap:** the 3-day redeploy does not guarantee a fresh 7 days. Xcode has been seen reusing a signing profile that was about to expire, so the app can go unsigned until the next run. An app that is already running keeps running, but it can't be relaunched until a deploy succeeds.
+**Known gap:** the 3-day redeploy does not guarantee a fresh 7 days. Xcode has been seen reusing a signing profile that was about to expire, so the app can go unsigned until the next run. A redeploy that falls due while the Mac is asleep is skipped, so keep the Mac awake. An app that is already running keeps running, but it can't be relaunched until a deploy succeeds.
 
 ## Updating
 
 ```sh
 git pull
-./phone-llm-setup     # picks up new source files
+./phone-llm-setup              # picks up new source files
+./phone-llm-services install   # picks up changed jobs; also install-tailnet if you use it
 ./phone-llm-deploy
 ```
 

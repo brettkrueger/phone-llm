@@ -31,7 +31,7 @@ fetch() {
 mkdir -p model vendor
 fetch "https://github.com/ggml-org/llama.cpp/releases/download/$llama/$zip" "vendor/$zip" \
     07285f00a4ecefd5f477c0214b6915b183ae359cba82bf35c8cd91990c84b011
-[ -d vendor/build-apple/llama.xcframework ] || unzip -q "vendor/$zip" -d vendor
+[ -f "vendor/unpacked-$llama" ] || { unzip -qo "vendor/$zip" -d vendor; touch "vendor/unpacked-$llama"; }
 fetch "https://huggingface.co/unsloth/Qwen3.5-${PHONE_LLM_MODEL:-4B}-GGUF/resolve/main/$model" "model/$model" "$sha"
 
 PHONE_LLM_MODEL_FILE="$model" xcodegen generate

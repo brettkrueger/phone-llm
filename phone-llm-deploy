@@ -12,10 +12,10 @@ bundle="$PHONE_LLM_BUNDLE_ID"
 export DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer
 echo "=== $(date) deploy"
 
-# The personal team is the OU of the Apple Development certificate Xcode created at sign-in.
-team="$(security find-certificate -c "Apple Development" -p 2>/dev/null |
+# Unless config.env names a team, use the OU of the first Apple Development certificate, which Xcode creates at sign-in.
+team="${PHONE_LLM_TEAM:-$(security find-certificate -c "Apple Development" -p 2>/dev/null |
     openssl x509 -noout -subject -nameopt multiline 2>/dev/null |
-    sed -n 's/^ *organizationalUnitName *= *//p' | head -1)"
+    sed -n 's/^ *organizationalUnitName *= *//p' | head -1)}"
 [ -n "$team" ] || { echo "phone-llm-deploy: no Apple Development certificate; sign in to Xcode (Settings > Accounts)"; exit 1; }
 
 cd "$dir"

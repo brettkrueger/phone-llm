@@ -37,13 +37,13 @@ final class Engine {
     }
 
     /// The chat formatted with the model's template (ChatML if the model's isn't recognized),
-    /// ready for the assistant's reply. With thinking off, an empty think block is appended.
+    /// ready for the assistant's reply. An opened think block makes it reason; an empty one makes it answer directly.
     func prompt(for messages: [(role: String, content: String)], thinking: Bool) throws -> String {
         let roles = messages.map { strdup($0.role) }
         let contents = messages.map { strdup($0.content) }
         defer { (roles + contents).forEach { free($0) } }
         var chat = zip(roles, contents).map { llama_chat_message(role: UnsafePointer($0), content: UnsafePointer($1)) }
-        let size = 4096 + 2 * messages.reduce(0) { $0 + $1.content.utf8.count }
+        let size = 4096 + messages.reduce(0) { $0 + 2 * $1.content.utf8.count + $1.role.utf8.count + 64 }
         var buffer = [CChar](repeating: 0, count: size)
         var length: Int32 = -1
         let templates: [UnsafePointer<CChar>?] = [llama_model_chat_template(model, nil), Engine.chatML]
@@ -53,7 +53,7 @@ final class Engine {
         }
         guard length >= 0 && length <= size else { throw EngineError.template }
         var text = String(decoding: buffer[0..<Int(length)].map { UInt8(bitPattern: $0) }, as: UTF8.self)
-        if !thinking { text += "<think>\n\n</think>\n\n" }
+        text += thinking ? "<think>\n" : "<think>\n\n</think>\n\n"
         return text
     }
 
@@ -66,7 +66,8 @@ final class Engine {
         let generationSeconds: Double
     }
 
-    func complete(prompt: String, maxTokens: Int, temperature: Float) throws -> Completion {
+    /// With thinking on, only the text after the reasoning is returned: empty if maxTokens ran out first.
+    func complete(prompt: String, thinking: Bool, maxTokens: Int, temperature: Float) throws -> Completion {
         let start = Date()
         llama_memory_clear(llama_get_memory(context), true)
         var tokens = tokenize(prompt)
@@ -107,7 +108,11 @@ final class Engine {
         }
         let generationEnd = DispatchTime.now().uptimeNanoseconds
         var text = String(decoding: bytes, as: UTF8.self)
-        if let close = text.range(of: "</think>") { text = String(text[close.upperBound...]) }
+        if let close = text.range(of: "</think>") {
+            text = String(text[close.upperBound...])
+        } else if thinking {
+            text = ""
+        }
         return Completion(text: text.trimmingCharacters(in: .whitespacesAndNewlines), promptTokens: tokens.count,
                           completionTokens: generated, seconds: Date().timeIntervalSince(start),
                           promptSeconds: Double(promptEnd - promptStart) / 1e9,

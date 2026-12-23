@@ -9,6 +9,9 @@ import Network
 ///   GET  /health, GET /v1/models, POST /v1/chat/completions (stream: true gets one SSE chunk),
 ///   GET  /token (on `port` only: hands the access token to the Mac on the cable)
 final class Server {
+    private static let maxHead = 64 << 10
+    private static let maxBody = 1 << 20
+    private static let requestTimeout = 30.0  // seconds for a whole request to arrive
     private let port: UInt16
     private let listener: NWListener
     private let sharedListener: NWListener
@@ -59,7 +62,9 @@ final class Server {
     private func accept(on listener: NWListener, needsToken: Bool) {
         listener.newConnectionHandler = { [weak self] connection in
             connection.start(queue: .global())
-            self?.receive(connection, buffer: Data(), needsToken: needsToken)
+            let timeout = DispatchWorkItem { connection.cancel() }
+            DispatchQueue.global().asyncAfter(deadline: .now() + Server.requestTimeout, execute: timeout)
+            self?.receive(connection, buffer: Data(), needsToken: needsToken, timeout: timeout)
         }
     }
 
@@ -122,16 +127,25 @@ final class Server {
         return a.count == b.count && zip(a, b).reduce(0) { $0 | ($1.0 ^ $1.1) } == 0  // same time wherever they differ
     }
 
-    private func receive(_ connection: NWConnection, buffer: Data, needsToken: Bool) {
+    private func receive(_ connection: NWConnection, buffer: Data, needsToken: Bool, timeout: DispatchWorkItem) {
         connection.receive(minimumIncompleteLength: 1, maximumLength: 1 << 20) { [weak self] data, _, done, error in
             guard let self else { return }
             var buffer = buffer
             if let data { buffer.append(data) }
-            if let request = Request(buffer) {
+            let request = Request(buffer)
+            if let request {
+                // Refused as soon as the headers are in, so a stranger can't fill the phone's memory.
                 if needsToken && !self.allows(request) {
                     self.send(connection, 401, "application/json", self.json(["error": ["message": "missing or wrong access token"]]))
                     return
                 }
+                if request.length > Server.maxBody {
+                    self.send(connection, 413, "application/json", self.json(["error": ["message": "request body over 1 MB"]]))
+                    return
+                }
+            }
+            if let request, request.body != nil {
+                timeout.cancel()
                 if !needsToken && request.method == "GET" && request.path == "/token" {
                     self.send(connection, 200, "text/plain", Data(((self.token() ?? "") + "\n").utf8))
                     return
@@ -143,10 +157,10 @@ final class Server {
                 } else {
                     self.respond(connection, to: request)
                 }
-            } else if done || error != nil || buffer.count > 8 << 20 {
+            } else if done || error != nil || (request == nil && buffer.count > Server.maxHead) {
                 connection.cancel()
             } else {
-                self.receive(connection, buffer: buffer, needsToken: needsToken)
+                self.receive(connection, buffer: buffer, needsToken: needsToken, timeout: timeout)
             }
         }
     }
@@ -160,7 +174,7 @@ final class Server {
             (status, type, body) = (200, "application/json", json(["object": "list", "data": [
                 ["id": engine.modelName, "object": "model", "owned_by": "iphone"]]]))
         case ("POST", "/v1/chat/completions"):
-            (status, type, body) = chat(request.body)
+            (status, type, body) = chat(request.body ?? Data())
         default:
             (status, type, body) = (404, "application/json", json(["error": ["message": "not found"]]))
         }
@@ -194,7 +208,7 @@ final class Server {
         let thinking = req["thinking"] as? Bool ?? false
         do {
             let prompt = try engine.prompt(for: messages, thinking: thinking)
-            let c = try engine.complete(prompt: prompt, maxTokens: maxTokens, temperature: temperature)
+            let c = try engine.complete(prompt: prompt, thinking: thinking, maxTokens: maxTokens, temperature: temperature)
             onEvent(String(format: "%d tokens in %.1fs (%.1f tok/s)", c.completionTokens, c.seconds,
                            Double(c.completionTokens) / max(c.seconds, 0.001)))
             let id = "chatcmpl-\(UUID().uuidString.prefix(12))"
@@ -227,12 +241,13 @@ final class Server {
     }
 }
 
-/// An HTTP/1.1 request, once its headers and Content-Length bytes of body have arrived.
+/// An HTTP/1.1 request, once its headers have arrived. The body is nil until all of it is here.
 struct Request {
     let method: String
     let path: String
     let bearerToken: String?
-    let body: Data
+    let length: Int
+    let body: Data?
 
     init?(_ data: Data) {
         guard let end = data.range(of: Data("\r\n\r\n".utf8)),
@@ -252,10 +267,10 @@ struct Request {
                 if words.count == 2, words[0].lowercased() == "bearer" { bearer = String(words[1]) }
             }
         }
-        guard data.count - end.upperBound >= length else { return nil }
         method = String(start[0])
         path = String(start[1].prefix { $0 != "?" })
         bearerToken = bearer
-        body = data[end.upperBound..<(end.upperBound + length)]
+        self.length = length
+        body = data.count - end.upperBound >= length ? data[end.upperBound..<(end.upperBound + length)] : nil
     }
 }
