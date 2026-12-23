@@ -83,10 +83,11 @@ Leave the phone plugged in, unlocked, with the app on screen. iOS pauses apps in
 
 ## API
 
-Over USB, point any OpenAI client at `http://127.0.0.1:8792/v1` with any API key. Over Tailscale, use the phone's address and its access token as the API key.
+Over USB, point any OpenAI client at `http://127.0.0.1:8792/v1` with any API key. Over Tailscale, use the phone's address, port 8080, and its access token as the API key.
 
 - `GET /health`
 - `GET /v1/models`
+- `GET /token` returns the access token, over USB only
 - `POST /v1/chat/completions` takes `messages`, `max_tokens` (default 512) and `temperature` (default 0.7). Set `"thinking": true` to let the model reason first; the reasoning is removed from the reply. The response includes llama.cpp-style `timings`.
 
 Limits: one completion at a time (others queue), text only, no tool calls. `"stream": true` is accepted, but the whole reply arrives as a single chunk.
@@ -113,7 +114,7 @@ Every request over Tailscale needs the token, including `/health`. The phone mak
 Before you leave the phone somewhere, know what can't be done remotely:
 
 - **Relaunching.** The watchdog works over USB only. After a crash or reboot, someone has to unlock the phone and open the app. Keep it on power, turn off automatic iOS updates, and consider [Guided Access](https://support.apple.com/en-us/111795) to keep the app on screen.
-- **Signing.** With a free Apple ID the app expires after 7 days and has to come back to the Mac. For a phone that lives elsewhere you want the paid [Apple Developer Program](https://developer.apple.com/programs/), whose signing lasts up to a year.
+- **Signing.** With a free Apple ID the app expires after 7 days and has to come back to the Mac, and iOS may want someone to tap **Trust** again after a lapse. For a phone that lives elsewhere you want the paid [Apple Developer Program](https://developer.apple.com/programs/), whose signing lasts up to a year.
 
 ### Sharing a cabled phone through the Mac
 
@@ -123,7 +124,7 @@ If the phone stays on the cable, the Mac can pass it on to your tailnet instead,
 ./phone-llm-services install-tailnet
 ```
 
-This path arrives at the phone as USB traffic, so it asks for **no token**: every device your tailnet rules let through can use it.
+Callers send the phone's access token, as above. `curl http://127.0.0.1:8792/token` on the Mac prints it. This path doesn't need Tailscale on the phone.
 
 ## When something breaks
 
@@ -132,6 +133,8 @@ Logs are in `~/Library/Logs/phone-llm-*.log`.
 | Symptom | Fix |
 |---|---|
 | `No Accounts` or `No profiles for ... were found` | Xcode has lost your Apple ID. Sign in again under **Settings > Accounts**, then run `./phone-llm-deploy`. |
+| `errSecInternalComponent` while signing | The script can't reach your login Keychain, usually because it was started over SSH. Run it from Terminal in the logged-in session, or start the launchd job: `launchctl kickstart gui/$(id -u)/local.phone-llm.deploy`. |
+| `profile has not been explicitly trusted by the user` | On the phone, trust your Apple ID again under **Settings > General > VPN & Device Management**. iOS can ask again after the signature has expired, and it can't be done remotely. |
 | `no Apple Development certificate` | Add one under **Settings > Accounts > Manage Certificates**. |
 | Installed, but `/health` did not answer | Unlock the phone and open the app. |
 | `missing or wrong access token` (401) | Copy the token from the app again, and send it as `Authorization: Bearer <token>`. |

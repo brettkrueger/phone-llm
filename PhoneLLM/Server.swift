@@ -4,10 +4,14 @@ import Network
 /// A minimal OpenAI-compatible HTTP server. It listens on the phone's loopback interface, reachable
 /// through the USB cable (usbmux port forwarding), and, when turned on, on the phone's Tailscale
 /// address, where every request needs the access token. It never listens on Wi-Fi or cellular.
-///   GET  /health, GET /v1/models, POST /v1/chat/completions (stream: true gets one SSE chunk)
+/// Loopback has two ports: `port` asks for no token, and `port + 1` does, for a Mac that shares
+/// the phone with other machines.
+///   GET  /health, GET /v1/models, POST /v1/chat/completions (stream: true gets one SSE chunk),
+///   GET  /token (on `port` only: hands the access token to the Mac on the cable)
 final class Server {
     private let port: UInt16
     private let listener: NWListener
+    private let sharedListener: NWListener
     private let engine: Engine
     private let token: () -> String?
     private let onTailnet: (String?) -> Void
@@ -23,6 +27,7 @@ final class Server {
     init(engine: Engine, port: UInt16, token: @escaping () -> String?, onTailnet: @escaping (String?) -> Void,
          onEvent: @escaping (String) -> Void) throws {
         listener = try Server.listener(on: "127.0.0.1", port: port)
+        sharedListener = try Server.listener(on: "127.0.0.1", port: port + 1)
         self.port = port
         self.engine = engine
         self.token = token
@@ -38,11 +43,10 @@ final class Server {
     }
 
     func start() {
-        listener.newConnectionHandler = { [weak self] connection in
-            connection.start(queue: .global())
-            self?.receive(connection, buffer: Data(), needsToken: false)
-        }
+        accept(on: listener, needsToken: false)
         listener.start(queue: .global())
+        accept(on: sharedListener, needsToken: true)
+        sharedListener.start(queue: .global())
 
         // Tailscale can connect, drop or change address at any time, so keep checking.
         let timer = DispatchSource.makeTimerSource(queue: tailnetQueue)
@@ -50,6 +54,13 @@ final class Server {
         timer.setEventHandler { [weak self] in self?.updateTailnetListener() }
         timer.resume()
         tailnetQueue.async { self.tailnetTimer = timer }
+    }
+
+    private func accept(on listener: NWListener, needsToken: Bool) {
+        listener.newConnectionHandler = { [weak self] connection in
+            connection.start(queue: .global())
+            self?.receive(connection, buffer: Data(), needsToken: needsToken)
+        }
     }
 
     func setTailnet(enabled: Bool) {
@@ -67,10 +78,7 @@ final class Server {
         tailnetAddress = address
         onTailnet(nil)
         guard let address, let listener = try? Server.listener(on: address, port: port) else { return }
-        listener.newConnectionHandler = { [weak self] connection in
-            connection.start(queue: .global())
-            self?.receive(connection, buffer: Data(), needsToken: true)
-        }
+        accept(on: listener, needsToken: true)
         listener.stateUpdateHandler = { [weak self, weak listener] state in
             guard let self, let listener, listener === self.tailnetListener else { return }
             switch state {
@@ -122,6 +130,10 @@ final class Server {
             if let request = Request(buffer) {
                 if needsToken && !self.allows(request) {
                     self.send(connection, 401, "application/json", self.json(["error": ["message": "missing or wrong access token"]]))
+                    return
+                }
+                if !needsToken && request.method == "GET" && request.path == "/token" {
+                    self.send(connection, 200, "text/plain", Data(((self.token() ?? "") + "\n").utf8))
                     return
                 }
                 // Only completions wait their turn; /health must answer while one runs, or the

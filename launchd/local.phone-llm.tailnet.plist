@@ -2,15 +2,15 @@
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
-    <!-- forwards this Mac's Tailscale address, port 8793, to the iPhone's 127.0.0.1:8080 over the USB cable,
-         so other machines on the tailnet can reach the phone -->
+    <!-- forwards this Mac's Tailscale address, port 8793, to the iPhone's 127.0.0.1:8081 over the USB cable,
+         so other machines on the tailnet can reach the phone; the app asks for its access token on that port -->
     <key>Label</key>
     <string>local.phone-llm.tailnet</string>
     <key>ProgramArguments</key>
     <array>
         <string>/bin/sh</string>
         <string>-c</string>
-        <string>exec @BIN@/iproxy -s "$(@BIN@/tailscale ip -4)" -u @UDID@ 8793:8080</string>
+        <string>exec @BIN@/iproxy -s "$(@BIN@/tailscale ip -4)" -u @UDID@ 8793:8081</string>
     </array>
     <key>RunAtLoad</key>
     <true/>
