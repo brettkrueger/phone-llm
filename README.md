@@ -4,7 +4,7 @@ Turn a spare iPhone into a small, private LLM server.
 
 An old iPhone has a capable GPU and several gigabytes of memory, and it is probably in a drawer. This app runs Qwen3.5 on it with [llama.cpp](https://github.com/ggml-org/llama.cpp) and serves an OpenAI-compatible API over the USB cable, over [Tailscale](https://tailscale.com), or both. It works with a free Apple ID; no paid developer account is needed.
 
-On an iPhone 13 Pro Max, Qwen3.5-4B (Q4_K_M, 8192-token context) reads about 139 tokens/s and writes about 10 tokens/s. That suits small background jobs: summaries, classification, tagging.
+On an iPhone 13 Pro Max, Qwen3.5-4B (Q4_K_M, 8192-token context) reads about 139 tokens/s and writes about 10 tokens/s. That suits small background jobs: summaries, classification, tagging. See [Benchmarks](#benchmarks).
 
 ## How it works
 
@@ -91,6 +91,24 @@ Over USB, point any OpenAI client at `http://127.0.0.1:8792/v1` with any API key
 - `POST /v1/chat/completions` takes `messages`, `max_tokens` (default 512) and `temperature` (default 0.7). Set `"thinking": true` to make the model reason first; the reasoning is removed from the reply, but counts toward `max_tokens`. Allow a few thousand, because the reply is empty if they run out before the answer. The response includes llama.cpp-style `timings`.
 
 Limits: one completion at a time (others queue, and one whose caller has gone still runs to its end), request bodies up to 1 MB, text only, no tool calls. `"stream": true` is accepted, but the whole reply arrives as a single chunk.
+
+## Benchmarks
+
+Measured in December 2026 on an iPhone 13 Pro Max (iOS 27) over USB, with Qwen3.5-4B at Q4_K_M, an 8192-token context, one request at a time and thinking off.
+
+| Speed | |
+|---|---|
+| Reading the prompt | 139 tokens/s |
+| Writing, short prompt | 10.1 tokens/s |
+| Writing, after a prompt of about 1,400 tokens | 9.5 tokens/s |
+| Wait for the first token of that reply | 10.5 s |
+
+| Accuracy | Score | 95% margin |
+|---|---|---|
+| [GSM8K](https://huggingface.co/datasets/openai/gsm8k) (grade-school math) | 83% | about ±7 points |
+| [IFEval](https://huggingface.co/datasets/google/IFEval) (following instructions exactly) | 85% | about ±7 points |
+
+Accuracy was scored with [lm-evaluation-harness](https://github.com/EleutherAI/lm-evaluation-harness) through the phone's chat API, using its standard prompts and greedy decoding: GSM8K with 5 examples (`flexible-extract`), IFEval with none (prompt-level strict). To keep the run to a few hours, it used only the first 100 questions of each test, so don't compare these scores directly with published ones, which use the full sets.
 
 ## Using it without the cable
 
