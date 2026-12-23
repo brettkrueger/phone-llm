@@ -1,20 +1,23 @@
 # Phone LLM
 
-Turn a spare iPhone into a small, private LLM server for your Mac.
+Turn a spare iPhone into a small, private LLM server.
 
-An old iPhone has a capable GPU and several gigabytes of memory, and it is probably in a drawer. This app runs Qwen3.5 on it with [llama.cpp](https://github.com/ggml-org/llama.cpp) and serves an OpenAI-compatible API to the Mac it is plugged into. It works with a free Apple ID; no paid developer account is needed.
+An old iPhone has a capable GPU and several gigabytes of memory, and it is probably in a drawer. This app runs Qwen3.5 on it with [llama.cpp](https://github.com/ggml-org/llama.cpp) and serves an OpenAI-compatible API over the USB cable, over [Tailscale](https://tailscale.com), or both. It works with a free Apple ID; no paid developer account is needed.
 
 On an iPhone 13 Pro Max, Qwen3.5-4B (Q4_K_M, 8192-token context) reads about 139 tokens/s and writes about 10 tokens/s. That suits small background jobs: summaries, classification, tagging.
 
 ## How it works
 
 ```
-your code ──> Mac 127.0.0.1:8792 ──(iproxy, USB cable)──> iPhone 127.0.0.1:8080 ──> llama.cpp on the GPU
+USB:        your code ──> Mac 127.0.0.1:8792 ──(iproxy, cable)──> iPhone 127.0.0.1:8080 ──> llama.cpp
+Tailscale:  your code ──(tailnet, access token)──> iPhone 100.x.y.z:8080 ──> llama.cpp
 ```
 
-The app listens only on the phone's own loopback address, so it is never on Wi-Fi. Prompts travel over the cable and are processed on the phone. The app itself makes no network requests.
+The app listens on the phone's loopback address, which the cable reaches, and, if you turn it on, on the phone's Tailscale address. It never listens on Wi-Fi or cellular. Prompts are processed on the phone, and the app itself makes no outgoing connections.
 
-Three launchd jobs on the Mac keep it going:
+A Mac is always needed to build, sign and install the app. After that, a phone on Tailscale can work away from it; see [Using it without the cable](#using-it-without-the-cable).
+
+With the cable, three launchd jobs on the Mac keep it going:
 
 | Job | What it does |
 |---|---|
@@ -80,7 +83,7 @@ Leave the phone plugged in, unlocked, with the app on screen. iOS pauses apps in
 
 ## API
 
-Point any OpenAI client at `http://127.0.0.1:8792/v1` with any API key.
+Over USB, point any OpenAI client at `http://127.0.0.1:8792/v1` with any API key. Over Tailscale, use the phone's address and its access token as the API key.
 
 - `GET /health`
 - `GET /v1/models`
@@ -88,15 +91,39 @@ Point any OpenAI client at `http://127.0.0.1:8792/v1` with any API key.
 
 Limits: one completion at a time (others queue), text only, no tool calls. `"stream": true` is accepted, but the whole reply arrives as a single chunk.
 
-## Reaching it from other machines
+## Using it without the cable
 
-If the Mac is on [Tailscale](https://tailscale.com) and the `tailscale` command is installed with Homebrew, this serves the phone on the Mac's tailnet address, port 8793:
+Install the app over USB first (Setup, above). Then:
+
+1. On the phone, install Tailscale from the App Store, sign in and connect.
+2. In Tailscale's settings on the phone, turn on **VPN On Demand** so it reconnects by itself ([docs](https://tailscale.com/kb/1291/ios-vpn-on-demand)).
+3. In the Tailscale admin console, open **Machines**, find the phone, and choose **Disable key expiry** from its menu. Otherwise it drops off the tailnet when its key expires, after 180 days by default ([docs](https://tailscale.com/docs/features/access-control/key-expiry)).
+4. In Phone LLM, turn on **Serve on Tailscale**. The address appears within a few seconds.
+5. Tap **Copy token** and move the token to the machine that will call the phone.
+
+```sh
+curl http://100.x.y.z:8080/v1/chat/completions \
+  -H "Authorization: Bearer $PHONE_LLM_TOKEN" \
+  -H 'Content-Type: application/json' \
+  -d '{"messages": [{"role": "user", "content": "Hello from far away."}]}'
+```
+
+Every request over Tailscale needs the token, including `/health`. The phone makes the token and keeps it in its Keychain. **New token** replaces it and stops the old one at once.
+
+Before you leave the phone somewhere, know what can't be done remotely:
+
+- **Relaunching.** The watchdog works over USB only. After a crash or reboot, someone has to unlock the phone and open the app. Keep it on power, turn off automatic iOS updates, and consider [Guided Access](https://support.apple.com/en-us/111795) to keep the app on screen.
+- **Signing.** With a free Apple ID the app expires after 7 days and has to come back to the Mac. For a phone that lives elsewhere you want the paid [Apple Developer Program](https://developer.apple.com/programs/), whose signing lasts up to a year.
+
+### Sharing a cabled phone through the Mac
+
+If the phone stays on the cable, the Mac can pass it on to your tailnet instead, on the Mac's address, port 8793. This needs the `tailscale` command from Homebrew.
 
 ```sh
 ./phone-llm-services install-tailnet
 ```
 
-The API has no password, so every device your tailnet rules let through can use it.
+This path arrives at the phone as USB traffic, so it asks for **no token**: every device your tailnet rules let through can use it.
 
 ## When something breaks
 
@@ -107,10 +134,20 @@ Logs are in `~/Library/Logs/phone-llm-*.log`.
 | `No Accounts` or `No profiles for ... were found` | Xcode has lost your Apple ID. Sign in again under **Settings > Accounts**, then run `./phone-llm-deploy`. |
 | `no Apple Development certificate` | Add one under **Settings > Accounts > Manage Certificates**. |
 | Installed, but `/health` did not answer | Unlock the phone and open the app. |
+| `missing or wrong access token` (401) | Copy the token from the app again, and send it as `Authorization: Bearer <token>`. |
+| "Waiting for Tailscale" in the app | Open Tailscale on the phone and connect. |
 | The app no longer opens | Its signature expired. Run `./phone-llm-deploy`. |
 | `phone-llm-deploy` fails after an Xcode update | Open Xcode once to accept the license and install the iOS platform. |
 
 **Known gap:** the 3-day redeploy does not guarantee a fresh 7 days. Xcode has been seen reusing a signing profile that was about to expire, so the app can go unsigned until the next run. An app that is already running keeps running, but it can't be relaunched until a deploy succeeds.
+
+## Updating
+
+```sh
+git pull
+./phone-llm-setup     # picks up new source files
+./phone-llm-deploy
+```
 
 ## Restoring on a new Mac
 
