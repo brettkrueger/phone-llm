@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>Label</key>
+    <string>local.phone-llm.deploy</string>
+    <key>ProgramArguments</key>
+    <array>
+        <string>/bin/sh</string>
+        <string>@DIR@/phone-llm-deploy</string>
+    </array>
+    <!-- every 3 days: the free signing profile lasts 7 -->
+    <key>StartInterval</key>
+    <integer>259200</integer>
+    <key>EnvironmentVariables</key>
+    <dict>
+        <key>PATH</key>
+        <string>@BIN@:/usr/bin:/bin:/usr/sbin:/sbin</string>
+    </dict>
+    <key>StandardOutPath</key>
+    <string>@HOME@/Library/Logs/phone-llm-deploy.log</string>
+    <key>StandardErrorPath</key>
+    <string>@HOME@/Library/Logs/phone-llm-deploy.log</string>
+</dict>
+</plist>

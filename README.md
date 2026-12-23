@@ -1,0 +1,123 @@
+# Phone LLM
+
+Turn a spare iPhone into a small, private LLM server for your Mac.
+
+An old iPhone has a capable GPU and several gigabytes of memory, and it is probably in a drawer. This app runs Qwen3.5 on it with [llama.cpp](https://github.com/ggml-org/llama.cpp) and serves an OpenAI-compatible API to the Mac it is plugged into. It works with a free Apple ID; no paid developer account is needed.
+
+On an iPhone 13 Pro Max, Qwen3.5-4B (Q4_K_M, 8192-token context) reads about 139 tokens/s and writes about 10 tokens/s. That suits small background jobs: summaries, classification, tagging.
+
+## How it works
+
+```
+your code ──> Mac 127.0.0.1:8792 ──(iproxy, USB cable)──> iPhone 127.0.0.1:8080 ──> llama.cpp on the GPU
+```
+
+The app listens only on the phone's own loopback address, so it is never on Wi-Fi. Prompts travel over the cable and are processed on the phone. The app itself makes no network requests.
+
+Three launchd jobs on the Mac keep it going:
+
+| Job | What it does |
+|---|---|
+| `local.phone-llm.usb` | forwards the Mac's port 8792 to the phone |
+| `local.phone-llm.watchdog` | relaunches the app if it stops answering, checked every 5 minutes |
+| `local.phone-llm.deploy` | rebuilds and reinstalls the app every 3 days, because free signing expires after 7 |
+
+## What you need
+
+- An iPhone on iOS 17 or later. The 4B model was tested on a phone with 6 GB of memory (13 Pro Max). The 2B model is there for phones with less, but has not been tested with this version.
+- A Mac with full Xcode (built with Xcode 27.2) and [Homebrew](https://brew.sh).
+- An Apple ID. A free one is enough.
+- A USB cable, and about 6 GB of free disk space on the Mac.
+
+## Setup
+
+### 1. Prepare the Mac
+
+```sh
+brew install xcodegen libusbmuxd libimobiledevice
+git clone https://github.com/brettkrueger/phone-llm.git ~/phone-llm
+cd ~/phone-llm
+cp config.env.example config.env
+```
+
+Keep the clone out of `~/Documents`, `~/Desktop` and `~/Downloads`: macOS stops launchd jobs from reading those folders.
+
+In Xcode, open **Settings > Accounts** and sign in with your Apple ID. Then select your team, choose **Manage Certificates**, and add an **Apple Development** certificate if none is listed.
+
+### 2. Prepare the iPhone
+
+1. Plug it in, unlock it and tap **Trust** when it asks about this computer.
+2. Open Xcode's **Window > Devices and Simulators** once, so the phone shows its developer settings.
+3. On the phone, turn on **Settings > Privacy & Security > Developer Mode** and restart when asked.
+
+### 3. Fill in config.env
+
+- `PHONE_LLM_UDID`: run `idevice_id -l` with the phone plugged in, and paste what it prints.
+- `PHONE_LLM_BUNDLE_ID`: any app id nobody else has used, such as `com.yourname.phonellm`.
+- `PHONE_LLM_MODEL`: `4B` or `2B`.
+
+### 4. Download, start the jobs, install the app
+
+```sh
+./phone-llm-setup              # llama.cpp and the model, with checksums verified
+./phone-llm-services install   # the three launchd jobs
+./phone-llm-deploy             # build, sign, install, launch
+```
+
+The first deploy is expected to install the app and then fail to launch it, because the phone doesn't trust your certificate yet. On the phone, open **Settings > General > VPN & Device Management**, tap your Apple ID and choose **Trust**. Then run `./phone-llm-deploy` again. It ends with `=== deployed`.
+
+### 5. Try it
+
+```sh
+curl http://127.0.0.1:8792/health
+
+curl http://127.0.0.1:8792/v1/chat/completions \
+  -H 'Content-Type: application/json' \
+  -d '{"messages": [{"role": "user", "content": "Name three uses for an old phone."}]}'
+```
+
+Leave the phone plugged in, unlocked, with the app on screen. iOS pauses apps in the background. The app stops the screen from locking by itself, but the side button still locks it.
+
+## API
+
+Point any OpenAI client at `http://127.0.0.1:8792/v1` with any API key.
+
+- `GET /health`
+- `GET /v1/models`
+- `POST /v1/chat/completions` takes `messages`, `max_tokens` (default 512) and `temperature` (default 0.7). Set `"thinking": true` to let the model reason first; the reasoning is removed from the reply. The response includes llama.cpp-style `timings`.
+
+Limits: one completion at a time (others queue), text only, no tool calls. `"stream": true` is accepted, but the whole reply arrives as a single chunk.
+
+## Reaching it from other machines
+
+If the Mac is on [Tailscale](https://tailscale.com) and the `tailscale` command is installed with Homebrew, this serves the phone on the Mac's tailnet address, port 8793:
+
+```sh
+./phone-llm-services install-tailnet
+```
+
+The API has no password, so every device your tailnet rules let through can use it.
+
+## When something breaks
+
+Logs are in `~/Library/Logs/phone-llm-*.log`.
+
+| Symptom | Fix |
+|---|---|
+| `No Accounts` or `No profiles for ... were found` | Xcode has lost your Apple ID. Sign in again under **Settings > Accounts**, then run `./phone-llm-deploy`. |
+| `no Apple Development certificate` | Add one under **Settings > Accounts > Manage Certificates**. |
+| Installed, but `/health` did not answer | Unlock the phone and open the app. |
+| The app no longer opens | Its signature expired. Run `./phone-llm-deploy`. |
+| `phone-llm-deploy` fails after an Xcode update | Open Xcode once to accept the license and install the iOS platform. |
+
+**Known gap:** the 3-day redeploy does not guarantee a fresh 7 days. Xcode has been seen reusing a signing profile that was about to expire, so the app can go unsigned until the next run. An app that is already running keeps running, but it can't be relaunched until a deploy succeeds.
+
+## Restoring on a new Mac
+
+Everything except `config.env` is in this repo or downloaded by `phone-llm-setup`. Follow Setup from the top. Reuse the same `PHONE_LLM_BUNDLE_ID` with the same Apple ID to replace the app already on the phone.
+
+To remove the jobs from a Mac: `./phone-llm-services uninstall`.
+
+## License
+
+The code here is MIT; see [LICENSE](LICENSE). llama.cpp (MIT) and the [Qwen3.5 GGUF files from Unsloth](https://huggingface.co/unsloth/Qwen3.5-4B-GGUF) (Apache 2.0) are downloaded separately under their own licenses.

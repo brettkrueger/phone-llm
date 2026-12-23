@@ -1,0 +1,10 @@
+#!/bin/sh
+# phone-llm-watchdog: relaunch Phone LLM on the USB iPhone when its server stops answering.
+# iOS suspends the app when the phone locks; a relaunch brings the server back.
+# Run by local.phone-llm.watchdog every 5 minutes. Log: ~/Library/Logs/phone-llm-watchdog.log
+. "$(cd "$(dirname "$0")" && pwd -P)/config.env" || exit 1
+curl -sf --max-time 10 http://127.0.0.1:8792/health >/dev/null && exit 0
+echo "$(date) health check failed; relaunching"
+[ -z "${PHONE_LLM_ON_EVENT:-}" ] || "$PHONE_LLM_ON_EVENT" phone_relaunch watchdog
+DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer \
+    xcrun devicectl device process launch --terminate-existing --device "$PHONE_LLM_UDID" "$PHONE_LLM_BUNDLE_ID"

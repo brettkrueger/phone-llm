@@ -1,0 +1,39 @@
+#!/bin/sh
+# phone-llm-deploy: build Phone LLM, sign it with the free Apple ID signed in to Xcode, install it
+# on the USB iPhone and launch it. The signing profile lasts 7 days.
+# Run by local.phone-llm.deploy every 3 days; safe to run by hand.
+# Log: ~/Library/Logs/phone-llm-deploy.log (when run by launchd)
+set -eu
+dir="$(cd "$(dirname "$0")" && pwd -P)"
+[ -f "$dir/config.env" ] || { echo "phone-llm-deploy: no config.env; copy config.env.example and edit it"; exit 1; }
+. "$dir/config.env"
+udid="$PHONE_LLM_UDID"
+bundle="$PHONE_LLM_BUNDLE_ID"
+export DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer
+echo "=== $(date) deploy"
+
+# The personal team is the OU of the Apple Development certificate Xcode created at sign-in.
+team="$(security find-certificate -c "Apple Development" -p 2>/dev/null |
+    openssl x509 -noout -subject -nameopt multiline 2>/dev/null |
+    sed -n 's/^ *organizationalUnitName *= *//p' | head -1)"
+[ -n "$team" ] || { echo "phone-llm-deploy: no Apple Development certificate; sign in to Xcode (Settings > Accounts)"; exit 1; }
+
+cd "$dir"
+xcodebuild -project PhoneLLM.xcodeproj -scheme PhoneLLM -configuration Release \
+    -destination "id=$udid" -derivedDataPath build \
+    -allowProvisioningUpdates -allowProvisioningDeviceRegistration \
+    DEVELOPMENT_TEAM="$team" PRODUCT_BUNDLE_IDENTIFIER="$bundle" build -quiet
+xcrun devicectl device install app --device "$udid" build/Build/Products/Release-iphoneos/PhoneLLM.app
+xcrun devicectl device process launch --terminate-existing --device "$udid" "$bundle"
+
+# The app needs a few seconds to load the model; then the USB forward should answer.
+for _ in 1 2 3 4 5 6 7 8 9 10 11 12; do
+    if curl -sf --max-time 5 http://127.0.0.1:8792/health; then
+        echo; echo "=== deployed"
+        [ -z "${PHONE_LLM_ON_EVENT:-}" ] || "$PHONE_LLM_ON_EVENT" phone_deploy || true
+        exit 0
+    fi
+    sleep 5
+done
+echo "phone-llm-deploy: installed, but http://127.0.0.1:8792/health did not answer (is the phone unlocked?)"
+exit 1

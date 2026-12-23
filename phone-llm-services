@@ -1,0 +1,46 @@
+#!/bin/sh
+# phone-llm-services: fill in the launchd/ templates for this Mac and load them.
+#   phone-llm-services install          the USB forward, the watchdog and the 3-day redeploy
+#   phone-llm-services install-tailnet  serve the phone on this Mac's Tailscale address
+#   phone-llm-services uninstall        unload and remove all of them
+#   phone-llm-services render <dir>     only write the filled-in plists to <dir>
+set -eu
+dir="$(cd "$(dirname "$0")" && pwd -P)"
+[ -f "$dir/config.env" ] || { echo "phone-llm-services: no config.env; copy config.env.example and edit it"; exit 1; }
+. "$dir/config.env"
+agents="$HOME/Library/LaunchAgents"
+domain="gui/$(id -u)"
+
+# render <name> <dir>
+render() {
+    iproxy="$(command -v iproxy)" || { echo "phone-llm-services: iproxy not found; brew install libusbmuxd"; exit 1; }
+    bin="$(dirname "$iproxy")"
+    out="$2/local.phone-llm.$1.plist"
+    rm -f "$out"
+    sed -e "s|@DIR@|$dir|g" -e "s|@HOME@|$HOME|g" -e "s|@UDID@|$PHONE_LLM_UDID|g" -e "s|@BIN@|$bin|g" \
+        "$dir/launchd/local.phone-llm.$1.plist" >"$out"
+}
+
+unload() {
+    launchctl bootout "$domain/local.phone-llm.$1" 2>/dev/null || true
+}
+
+load() {
+    unload "$1"
+    render "$1" "$agents"
+    # bootout returns before the job is gone, so the first bootstrap can fail
+    for _ in 1 2 3 4 5; do
+        launchctl bootstrap "$domain" "$agents/local.phone-llm.$1.plist" 2>/dev/null && { echo "loaded local.phone-llm.$1"; return; }
+        sleep 1
+    done
+    echo "phone-llm-services: could not load local.phone-llm.$1"
+    exit 1
+}
+
+case "${1:-}" in
+    install) mkdir -p "$agents"; for job in usb watchdog deploy; do load $job; done ;;
+    install-tailnet) mkdir -p "$agents"; load tailnet ;;
+    uninstall) for job in usb watchdog deploy tailnet; do unload $job; rm -f "$agents/local.phone-llm.$job.plist"; done ;;
+    render) for job in usb watchdog deploy tailnet; do render $job "$2"; done ;;
+    *) sed -n '2,6s/^# *//p' "$0"; exit 2 ;;
+esac
