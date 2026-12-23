@@ -94,7 +94,7 @@ Limits: one completion at a time (others queue, and one whose caller has gone st
 
 ## Using it without the cable
 
-This mode is new: the server code has been tested over a tailnet on a Mac, but not yet on an iPhone. Reports are welcome.
+Tested on an iPhone 13 Pro Max with iOS 27, called from two Macs on the same tailnet. USB keeps working while it is on.
 
 Install the app over USB first (Setup, above). Then:
 
