@@ -16,7 +16,7 @@ struct PhoneLLMApp: App {
                 Toggle("Serve on Tailscale", isOn: $tailscale)
                     .onChange(of: tailscale) { _, on in state.setTailnet(enabled: on) }
                 if tailscale {
-                    Text(state.tailnetAddress.map { "http://\($0):\(AppState.port)/v1" }
+                    Text(verbatim: state.tailnetAddress.map { "http://\($0):\(AppState.port)/v1" }
                          ?? "Waiting for Tailscale. Is it connected?")
                         .font(.footnote).textSelection(.enabled)
                     HStack {
