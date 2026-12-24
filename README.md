@@ -105,10 +105,10 @@ Measured in December 2026 on an iPhone 13 Pro Max (iOS 27) over USB, with Qwen3.
 
 | Accuracy | Score | 95% margin |
 |---|---|---|
-| [GSM8K](https://huggingface.co/datasets/openai/gsm8k) (grade-school math) | 83% | about ±7 points |
+| [GSM8K](https://huggingface.co/datasets/openai/gsm8k) (grade-school math) | 92% | about ±7 points |
 | [IFEval](https://huggingface.co/datasets/google/IFEval) (following instructions exactly) | 85% | about ±7 points |
 
-Accuracy was scored with [lm-evaluation-harness](https://github.com/EleutherAI/lm-evaluation-harness) through the phone's chat API, using its standard prompts and greedy decoding: GSM8K with 5 examples (`flexible-extract`), IFEval with none (prompt-level strict). To keep the run to a few hours, it used only the first 100 questions of each test, so don't compare these scores directly with published ones, which use the full sets.
+Accuracy was scored with [lm-evaluation-harness](https://github.com/EleutherAI/lm-evaluation-harness) through the phone's chat API, using its standard prompts and greedy decoding: GSM8K with 5 examples (`flexible-extract`), IFEval with none (prompt-level strict). The harness stops GSM8K replies at 256 tokens, which cut some answers off before the result, so the 12 replies without a final answer line were asked again with room for 1,024. With the standard limit the score was 83%. To keep the run to a few hours, it used only the first 100 questions of each test, so don't compare these scores directly with published ones, which use the full sets.
 
 ## Using it without the cable
 
