@@ -14,7 +14,7 @@ struct Model: Codable, Identifiable, Equatable {
     static func == (a: Model, b: Model) -> Bool { a.id == b.id }
 
     /// The tested models, best average score first: the automatic check offers the first one that suits the phone.
-    /// The README's Benchmarks section says how they were scored.
+    /// The files in benchmarks/ say how they were scored.
     static let catalog: [Model] = [
         listed("Qwen3.5 4B", "unsloth/Qwen3.5-4B-GGUF", "e87f176479d0855a907a41277aca2f8ee7a09523", "Qwen3.5-4B-Q4_K_M",
                2_740_937_888, "00fe7986ff5f6b463e62455821146049db6f9313603938a70800d1fb69ef11a4", "math 92%, instructions 85%, Apache 2.0"),

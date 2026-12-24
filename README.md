@@ -119,27 +119,20 @@ Limits: one completion at a time (others queue, and one whose caller has gone st
 
 ## Benchmarks
 
-Measured in December 2026 with the listed 4-bit files, an 8192-token context, one request at a time and thinking off. The table is in the order the app tries the models: best average score first.
+On an iPhone 13 Pro Max with iOS 27, best average score first:
 
-| Model | Download | Math | Instructions | Reads, tokens/s | Writes, tokens/s |
-|---|---|---|---|---|---|
-| [Qwen3.5 4B](https://huggingface.co/unsloth/Qwen3.5-4B-GGUF) | 2.7 GB | 92% | 85% | 121 | 8.3 |
-| [Granite 4.1 3B](https://huggingface.co/unsloth/granite-4.1-3b-GGUF) | 2.1 GB | 89% | 79% | 172 | 13.2 |
-| [Gemma 4 E4B](https://huggingface.co/unsloth/gemma-4-E4B-it-qat-GGUF) | 4.2 GB | 84% | 82% | 209 | 8.0 |
-| [MiniCPM5 2B](https://huggingface.co/openbmb/MiniCPM5-2B-GGUF) | 1.6 GB | 77% | 82% | 267 | 19.1 |
-| [Gemma 4 E2B](https://huggingface.co/unsloth/gemma-4-E2B-it-qat-GGUF) | 2.6 GB | 73% | 75% | 776 | 20.3 |
-| [LFM3 1.7B](https://huggingface.co/LiquidAI/LFM3-1.7B-GGUF) | 1.1 GB | 80% | 67% | 375 | 25.1 |
-| [Qwen3.5 2B](https://huggingface.co/unsloth/Qwen3.5-2B-GGUF) | 1.3 GB | 64% | 62% | 364 | 20.9 |
-| [Qwen3.5 0.8B](https://huggingface.co/unsloth/Qwen3.5-0.8B-GGUF) | 0.5 GB | 50% | 59% | 759 | 40.9 |
+| Model | Math | Instructions | Writes, tokens/s |
+|---|---|---|---|
+| Qwen3.5 4B | 92% | 85% | 8.3 |
+| Granite 4.1 3B | 89% | 79% | 13.2 |
+| Gemma 4 E4B | 84% | 82% | 8.0 |
+| MiniCPM5 2B | 77% | 82% | 19.1 |
+| Gemma 4 E2B | 73% | 75% | 20.3 |
+| LFM3 1.7B | 80% | 67% | 25.1 |
+| Qwen3.5 2B | 64% | 62% | 20.9 |
+| Qwen3.5 0.8B | 50% | 59% | 40.9 |
 
-**Speed** is from an iPhone 13 Pro Max (iOS 27) over USB, with a prompt of about 1,340 tokens: the average of two runs per model, each started once iOS reported normal heat. The models ran one after another, so the phone was warm. Fully rested, Qwen3.5 4B reads about 139 tokens/s and writes about 10. A hot phone is much slower; see [Heat](#heat).
-
-**Accuracy** has a margin of up to about ±10 points, so small gaps between models mean little. It was scored with [lm-evaluation-harness](https://github.com/EleutherAI/lm-evaluation-harness) through the app's chat API, using its standard prompts and greedy decoding:
-
-- Math is [GSM8K](https://huggingface.co/datasets/openai/gsm8k), grade-school word problems, with 5 examples (`flexible-extract`). The harness stops these replies at 256 tokens, which cut some answers off before the result, so replies without a final answer line were asked again with room for 1,024. That raised the scores by 0 to 11 points.
-- Instructions is [IFEval](https://huggingface.co/datasets/google/IFEval), following instructions exactly, with no examples (prompt-level strict).
-
-Only the first 100 questions of each test were used, so don't compare these scores directly with published ones, which use the full sets. Qwen3.5 4B was scored on the phone. The others were scored on a Mac, with the same model files and the app's own server code.
+Scores are from 100 questions per test, so small gaps mean little. Reading speeds, download sizes and how it was measured are in [benchmarks/iphone-13-pro-max-ios-27.md](benchmarks/iphone-13-pro-max-ios-27.md). No other phone has been measured yet.
 
 ## Using it without the cable
 
