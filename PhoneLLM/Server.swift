@@ -8,14 +8,16 @@ import Network
 /// the phone with other machines.
 ///   GET  /health, GET /v1/models, POST /v1/chat/completions (stream: true gets one SSE chunk),
 ///   GET  /token (on `port` only: hands the access token to the Mac on the cable)
-final class Server {
+final class Server: @unchecked Sendable {
     private static let maxHead = 64 << 10
     private static let maxBody = 1 << 20
     private static let requestTimeout = 30.0  // seconds for a whole request to arrive
     private let port: UInt16
     private let listener: NWListener
     private let sharedListener: NWListener
-    private let engine: Engine
+    private let state = NSLock()  // guards the two below
+    private var engine: Engine?
+    private var activity: [String: Any]?
     private let token: () -> String?
     private let onTailnet: (String?) -> Void
     private let tailnetQueue = DispatchQueue(label: "tailnet")  // guards the four below
@@ -25,17 +27,44 @@ final class Server {
     private var tailnetTimer: DispatchSourceTimer?
     private let work = DispatchQueue(label: "inference")  // one completion at a time
     private let onEvent: (String) -> Void
+    private let heat: () -> ProcessInfo.ThermalState
+    private var lastCompletion = Date.distantPast  // only used on the work queue
 
     /// onTailnet gets the Tailscale address when the server starts answering there, nil when it stops.
-    init(engine: Engine, port: UInt16, token: @escaping () -> String?, onTailnet: @escaping (String?) -> Void,
+    init(port: UInt16, token: @escaping () -> String?, onTailnet: @escaping (String?) -> Void,
+         heat: @escaping () -> ProcessInfo.ThermalState = { ProcessInfo.processInfo.thermalState },
          onEvent: @escaping (String) -> Void) throws {
         listener = try Server.listener(on: "127.0.0.1", port: port)
         sharedListener = try Server.listener(on: "127.0.0.1", port: port + 1)
         self.port = port
-        self.engine = engine
         self.token = token
         self.onTailnet = onTailnet
         self.onEvent = onEvent
+        self.heat = heat
+    }
+
+    /// Swaps the model once the running completion is done. The old one is freed first: two don't fit in memory.
+    func replaceEngine<T>(_ make: @escaping () throws -> (Engine, T)) async throws -> T {
+        try await withCheckedThrowingContinuation { continuation in
+            work.async {
+                self.state.withLock { self.engine = nil }
+                continuation.resume(with: Result {
+                    let (engine, value) = try make()
+                    self.state.withLock { self.engine = engine }
+                    return value
+                })
+            }
+        }
+    }
+
+    /// What /health reports besides the model being served.
+    func setActivity(_ name: String?, _ model: String?, _ progress: Double?) {
+        var activity: [String: Any]?
+        if let name, let model {
+            activity = ["status": name, "model": model]
+            if let progress { activity?["percent"] = Int(progress * 100) }
+        }
+        state.withLock { self.activity = activity }
     }
 
     private static func listener(on address: String, port: UInt16) throws -> NWListener {
@@ -153,7 +182,11 @@ final class Server {
                 // Only completions wait their turn; /health must answer while one runs, or the
                 // watchdog takes a long generation for a hung app and relaunches it.
                 if request.path == "/v1/chat/completions" {
-                    self.work.async { self.respond(connection, to: request) }
+                    self.work.async {
+                        self.coolDown()
+                        self.respond(connection, to: request)
+                        self.lastCompletion = Date()
+                    }
                 } else {
                     self.respond(connection, to: request)
                 }
@@ -165,16 +198,34 @@ final class Server {
         }
     }
 
+    /// On a hot phone, leaves a gap after the last completion, until the phone has cooled or the gap is over.
+    private func coolDown() {
+        while Date().timeIntervalSince(lastCompletion) < Server.rest(at: heat()) { Thread.sleep(forTimeInterval: 0.5) }
+    }
+
+    private static func rest(at heat: ProcessInfo.ThermalState) -> TimeInterval {
+        switch heat {
+        case .serious: 10
+        case .critical: 30
+        default: 0
+        }
+    }
+
     private func respond(_ connection: NWConnection, to request: Request) {
         let (status, type, body): (Int, String, Data)
+        let (engine, activity) = state.withLock { (self.engine, self.activity) }
         switch (request.method, request.path) {
         case ("GET", "/health"):
-            (status, type, body) = (200, "application/json", json(["status": "ok", "model": engine.modelName, "context": Int(engine.contextSize)]))
+            (status, type, body) = (200, "application/json", json(health(engine, activity)))
         case ("GET", "/v1/models"):
-            (status, type, body) = (200, "application/json", json(["object": "list", "data": [
-                ["id": engine.modelName, "object": "model", "owned_by": "iphone"]]]))
+            (status, type, body) = (200, "application/json", json(["object": "list", "data":
+                engine.map { [["id": $0.modelName, "object": "model", "owned_by": "iphone"]] } ?? []]))
         case ("POST", "/v1/chat/completions"):
-            (status, type, body) = chat(request.body ?? Data())
+            if let engine {
+                (status, type, body) = chat(request.body ?? Data(), engine)
+            } else {
+                (status, type, body) = (503, "application/json", json(["error": ["message": "no model is loaded yet; see /health"]]))
+            }
         default:
             (status, type, body) = (404, "application/json", json(["error": ["message": "not found"]]))
         }
@@ -187,7 +238,16 @@ final class Server {
         connection.send(content: Data(head.utf8) + body, completion: .contentProcessed { _ in connection.cancel() })
     }
 
-    private func chat(_ body: Data) -> (Int, String, Data) {
+    /// "ok" once a model answers, whatever else the app is doing; otherwise what it is busy with.
+    private func health(_ engine: Engine?, _ activity: [String: Any]?) -> [String: Any] {
+        guard let engine else { return activity ?? ["status": "no model"] }
+        var health: [String: Any] = ["status": "ok", "model": engine.modelName, "context": Int(engine.contextSize)]
+        health["next"] = activity
+        if Server.rest(at: heat()) > 0 { health["hot"] = true }
+        return health
+    }
+
+    private func chat(_ body: Data, _ engine: Engine) -> (Int, String, Data) {
         guard let req = try? JSONSerialization.jsonObject(with: body) as? [String: Any],
               let raw = req["messages"] as? [[String: Any]] else {
             return (400, "application/json", json(["error": ["message": "expected a JSON body with messages"]]))
@@ -208,7 +268,7 @@ final class Server {
         let thinking = req["thinking"] as? Bool ?? false
         do {
             let prompt = try engine.prompt(for: messages, thinking: thinking)
-            let c = try engine.complete(prompt: prompt, thinking: thinking, maxTokens: maxTokens, temperature: temperature)
+            let c = try engine.complete(prompt: prompt, maxTokens: maxTokens, temperature: temperature)
             onEvent(String(format: "%d tokens in %.1fs (%.1f tok/s)", c.completionTokens, c.seconds,
                            Double(c.completionTokens) / max(c.seconds, 0.001)))
             let id = "chatcmpl-\(UUID().uuidString.prefix(12))"
@@ -232,7 +292,7 @@ final class Server {
                                                        "index": 0, "finish_reason": "stop",
                                                        "message": ["role": "assistant", "content": c.text]]]]))
         } catch {
-            return (500, "application/json", json(["error": ["message": "\(error)"]]))
+            return (500, "application/json", json(["error": ["message": error.localizedDescription]]))
         }
     }
 

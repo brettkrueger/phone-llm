@@ -1,18 +1,10 @@
 #!/bin/sh
-# phone-llm-setup: download llama.cpp's iOS framework and the model, check their SHA-256, and
-# generate PhoneLLM.xcodeproj. Safe to rerun: files already here and intact are kept.
+# phone-llm-setup: download llama.cpp's iOS framework, check its SHA-256, and generate
+# PhoneLLM.xcodeproj. Safe to rerun: a framework already here and intact is kept.
 set -eu
 cd "$(dirname "$0")"
-[ -f config.env ] || { echo "phone-llm-setup: no config.env; copy config.env.example and edit it"; exit 1; }
-. ./config.env
 command -v xcodegen >/dev/null || { echo "phone-llm-setup: xcodegen not found; brew install xcodegen"; exit 1; }
 
-case "${PHONE_LLM_MODEL:-4B}" in
-    4B) sha=00fe7986ff5f6b463e62455821146049db6f9313603938a70800d1fb69ef11a4 ;;
-    2B) sha=aaf42c8b7c3cab2bf3d69c355048d4a0ee9973d48f16c731c0520ee914699223 ;;
-    *) echo "phone-llm-setup: PHONE_LLM_MODEL must be 4B or 2B"; exit 1 ;;
-esac
-model="Qwen3.5-${PHONE_LLM_MODEL:-4B}-Q4_K_M.gguf"
 llama=b13034
 zip="llama-$llama-xcframework.zip"
 
@@ -28,10 +20,9 @@ fetch() {
     mv "$2.part" "$2"
 }
 
-mkdir -p model vendor
+mkdir -p vendor
 fetch "https://github.com/ggml-org/llama.cpp/releases/download/$llama/$zip" "vendor/$zip" \
     07285f00a4ecefd5f477c0214b6915b183ae359cba82bf35c8cd91990c84b011
 [ -f "vendor/unpacked-$llama" ] || { unzip -qo "vendor/$zip" -d vendor; touch "vendor/unpacked-$llama"; }
-fetch "https://huggingface.co/unsloth/Qwen3.5-${PHONE_LLM_MODEL:-4B}-GGUF/resolve/main/$model" "model/$model" "$sha"
 
-PHONE_LLM_MODEL_FILE="$model" xcodegen generate
+xcodegen generate

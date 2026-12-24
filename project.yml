@@ -2,17 +2,20 @@ name: PhoneLLM
 options:
   deploymentTarget:
     iOS: "17.0"
+packages:
+  Jinja:  # chat templates
+    url: https://github.com/huggingface/swift-jinja
+    exactVersion: 3.4.0
 targets:
   PhoneLLM:
     type: application
     platform: iOS
     sources:
       - PhoneLLM
-      - path: model/${PHONE_LLM_MODEL_FILE}  # set by phone-llm-setup
-        buildPhase: resources
     dependencies:
       - framework: vendor/build-apple/llama.xcframework
         embed: true
+      - package: Jinja
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.example.phonellm  # phone-llm-deploy overrides it from config.env
